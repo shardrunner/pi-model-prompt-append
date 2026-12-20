@@ -17,6 +17,8 @@ matches a rule.
 - Only adds guidelines and never replaces existing ones, so it works alongside other
   extensions that add their own.
 - Does nothing until configured. Invalid settings are reported, not silently ignored.
+- Footer reminder (`⚠ prompt append (N)`) while the current model gets extra guidelines,
+  so a changed system prompt is not forgotten.
 
 ## Installation
 
@@ -69,6 +71,9 @@ and `[]` turns them off.
   With Pi 0.99.0 virtual models, a rule for `jev/auto` applies to every model it routes
   to, but a rule for `openai/gpt-6-astra` does not match just because that model is one
   of the routes. Rules are not rechecked for each routed request.
+- The footer reminder updates when you send a prompt, not when you switch models, so
+  cycling models does not make the footer flicker. Right after a switch it still shows
+  the state of the previous prompt.
 - Without settings, the extension does nothing. With invalid settings, it reports an
   extension error and adds no guidelines.
 

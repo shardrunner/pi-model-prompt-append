@@ -29,6 +29,9 @@
  *   onto `systemPromptOptions.promptGuidelines`, so it composes with other
  *   extensions (e.g. privacy-guard.ts) that push their own guidelines.
  *
+ * While guidelines are appended, a footer status `⚠ prompt append (N)` reminds the
+ * user. It updates per prompt, not on model switch, to avoid footer jitter.
+ *
  * No settings -> no rules -> extension is inert (defaults empty).
  * Invalid settings report an extension error; no guidelines are applied.
  * These are advisory instructions, not tool enforcement.
@@ -116,18 +119,34 @@ function appendsOf(rule: AppendRule): string[] {
 	return rule.append.filter((s) => s.trim() !== "");
 }
 
+const STATUS_KEY = "model-prompt-append";
+
 export default function (pi: ExtensionAPI) {
 	// Push-only: never replaces promptGuidelines, so concurrent appenders
 	// (e.g. privacy-guard.ts advisory) keep working regardless of handler order.
 	pi.on("before_agent_start", async (event, ctx) => {
-		const rules = loadRules(ctx.cwd, ctx.isProjectTrusted());
-		if (rules.length === 0 || !ctx.model) return;
-		for (const rule of rules) {
-			if (!rule.models.some((m) => matchesModel(ctx, m))) continue;
-			for (const line of appendsOf(rule)) {
-				if (!event.systemPromptOptions.promptGuidelines.includes(line)) {
-					event.systemPromptOptions.promptGuidelines.push(line);
-				}
+		const matched = new Set<string>();
+		try {
+			const rules = loadRules(ctx.cwd, ctx.isProjectTrusted());
+			for (const rule of rules) {
+				if (!rule.models.some((m) => matchesModel(ctx, m))) continue;
+				for (const line of appendsOf(rule)) matched.add(line);
+			}
+		} finally {
+			// Footer reminder, updated per prompt (not on model_select) to avoid
+			// jitter while cycling models. Cleared on no match or invalid settings.
+			if (ctx.hasUI) {
+				ctx.ui.setStatus(
+					STATUS_KEY,
+					matched.size > 0
+						? ctx.ui.theme.fg("warning", `⚠ prompt append (${matched.size})`)
+						: undefined,
+				);
+			}
+		}
+		for (const line of matched) {
+			if (!event.systemPromptOptions.promptGuidelines.includes(line)) {
+				event.systemPromptOptions.promptGuidelines.push(line);
 			}
 		}
 	});

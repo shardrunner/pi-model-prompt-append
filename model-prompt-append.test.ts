@@ -38,13 +38,19 @@ function harness(global: unknown, project?: unknown) {
 	vm.createContext(sandbox);
 	vm.runInContext(source, sandbox);
 	(sandbox.register as (pi: unknown) => void)({ on: (_: string, fn: typeof handler) => { handler = fn; } });
-	return async ({ trusted = false, provider = "openai-codex", id = "gpt-6-astra", guidelines = [] }: { trusted?: boolean; provider?: string; id?: string; guidelines?: string[] } = {}) => {
+	const statuses = new Map<string, string | undefined>();
+	const ui = {
+		theme: { fg: (color: string, text: string) => `<${color}>${text}` },
+		setStatus: (key: string, text: string | undefined) => statuses.set(key, text),
+	};
+	const run = async ({ trusted = false, provider = "openai-codex", id = "gpt-6-astra", guidelines = [] }: { trusted?: boolean; provider?: string; id?: string; guidelines?: string[] } = {}) => {
 		await handler!(
 			{ systemPromptOptions: { promptGuidelines: guidelines } },
-			{ cwd: "/project", isProjectTrusted: () => trusted, model: { provider, id } },
+			{ cwd: "/project", isProjectTrusted: () => trusted, model: { provider, id }, hasUI: true, ui },
 		);
 		return guidelines;
 	};
+	return Object.assign(run, { files, status: () => statuses.get("model-prompt-append") });
 }
 
 test("literal and wildcard matching are case insensitive", async () => {
@@ -77,6 +83,24 @@ test("preserves other guidelines, deduplicates, and reevaluates the model", asyn
 	const run = harness(config([rule(["gpt-6-astra"], ["Existing", "New", " "]), rule(["*gpt*"], "New")]));
 	assert.deepEqual(await run({ guidelines: ["Existing"] }), ["Existing", "New"]);
 	assert.deepEqual(await run({ id: "other" }), []);
+});
+
+test("footer status warns while the selected model has appended guidelines", async () => {
+	const run = harness(config([rule(["*gpt-6*"], ["A", "B"])]));
+	assert.equal(run.status(), undefined);
+	await run();
+	assert.equal(run.status(), "<warning>⚠ prompt append (2)");
+	await run({ id: "other" });
+	assert.equal(run.status(), undefined);
+});
+
+test("footer status clears when settings become invalid", async () => {
+	const run = harness(config([rule()]));
+	await run();
+	assert.equal(run.status(), "<warning>⚠ prompt append (1)");
+	run.files.set("/agent/settings.json", "{broken");
+	await assert.rejects(run());
+	assert.equal(run.status(), undefined);
 });
 
 test("malformed rules report their location before any prompt mutation", async () => {
