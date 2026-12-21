@@ -17,8 +17,8 @@ matches a rule.
 - Only adds guidelines and never replaces existing ones, so it works alongside other
   extensions that add their own.
 - Does nothing until configured. Invalid settings are reported, not silently ignored.
-- Dim footer reminder (`prompt append (N)`, last on the status line) while the current model gets extra guidelines,
-  so a changed system prompt is not forgotten.
+- Dim footer reminder (`prompt append (N)`, last on the status line) while the current
+  model gets extra guidelines, so a changed system prompt is not forgotten.
 
 ## Installation
 
