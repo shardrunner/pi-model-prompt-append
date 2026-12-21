@@ -38,12 +38,10 @@ function harness(global: unknown, project?: unknown) {
 	vm.createContext(sandbox);
 	vm.runInContext(source, sandbox);
 	(sandbox.register as (pi: unknown) => void)({ on: (_: string, fn: typeof handler) => { handler = fn; } });
-	const theme = { fg: (color: string, text: string) => `<${color}>${text}` };
-	type Widget = (tui: unknown, t: typeof theme) => { render(width: number): string[] };
-	const widgets = new Map<string, { widget: Widget | undefined; placement?: string }>();
+	const statuses = new Map<string, string | undefined>();
 	const ui = {
-		setWidget: (key: string, widget: Widget | undefined, options?: { placement?: string }) =>
-			widgets.set(key, { widget, placement: options?.placement }),
+		theme: { fg: (color: string, text: string) => `<${color}>${text}` },
+		setStatus: (key: string, text: string | undefined) => statuses.set(key, text),
 	};
 	const run = async ({ trusted = false, provider = "openai-codex", id = "gpt-6-astra", guidelines = [] }: { trusted?: boolean; provider?: string; id?: string; guidelines?: string[] } = {}) => {
 		await handler!(
@@ -52,13 +50,8 @@ function harness(global: unknown, project?: unknown) {
 		);
 		return guidelines;
 	};
-	return Object.assign(run, { files, 		placement: () => widgets.get("model-prompt-append")?.placement,
-		// Copy: the rendered array comes from the vm realm.
-		status: (width = 20) => {
-			const widget = widgets.get("model-prompt-append")?.widget;
-			return widget && [...widget(undefined, theme).render(width)];
-		},
-	});
+	// The "zz-" key sorts last, so the footer renders this status rightmost.
+	return Object.assign(run, { files, status: () => statuses.get("zz-model-prompt-append") });
 }
 
 test("literal and wildcard matching are case insensitive", async () => {
@@ -93,21 +86,19 @@ test("preserves other guidelines, deduplicates, and reevaluates the model", asyn
 	assert.deepEqual(await run({ id: "other" }), []);
 });
 
-test("dim right-aligned reminder below the editor while the selected model has appended guidelines", async () => {
+test("dim footer status while the selected model has appended guidelines", async () => {
 	const run = harness(config([rule(["*gpt-6*"], ["A", "B"])]));
 	assert.equal(run.status(), undefined);
 	await run();
-	assert.equal(run.placement(), "belowEditor");
-	assert.deepEqual(run.status(20), ["   <dim>prompt append (2)"]);
-	assert.deepEqual(run.status(6), ["<dim>prompt"]);
+	assert.equal(run.status(), "<dim>prompt append (2)");
 	await run({ id: "other" });
 	assert.equal(run.status(), undefined);
 });
 
-test("reminder clears when settings become invalid", async () => {
+test("footer status clears when settings become invalid", async () => {
 	const run = harness(config([rule()]));
 	await run();
-	assert.deepEqual(run.status(), ["   <dim>prompt append (1)"]);
+	assert.equal(run.status(), "<dim>prompt append (1)");
 	run.files.set("/agent/settings.json", "{broken");
 	await assert.rejects(run());
 	assert.equal(run.status(), undefined);
