@@ -29,8 +29,9 @@
  *   onto `systemPromptOptions.promptGuidelines`, so it composes with other
  *   extensions (e.g. privacy-guard.ts) that push their own guidelines.
  *
- * While guidelines are appended, a footer status `⚠ prompt append (N)` reminds the
- * user. It updates per prompt, not on model switch, to avoid footer jitter.
+ * While guidelines are appended, a dim right-aligned `prompt append (N)` line below
+ * the editor reminds the user. It updates per prompt, not on model switch, to avoid
+ * jitter.
  *
  * No settings -> no rules -> extension is inert (defaults empty).
  * Invalid settings report an extension error; no guidelines are applied.
@@ -119,7 +120,7 @@ function appendsOf(rule: AppendRule): string[] {
 	return rule.append.filter((s) => s.trim() !== "");
 }
 
-const STATUS_KEY = "model-prompt-append";
+const WIDGET_KEY = "model-prompt-append";
 
 export default function (pi: ExtensionAPI) {
 	// Push-only: never replaces promptGuidelines, so concurrent appenders
@@ -133,14 +134,23 @@ export default function (pi: ExtensionAPI) {
 				for (const line of appendsOf(rule)) matched.add(line);
 			}
 		} finally {
-			// Footer reminder, updated per prompt (not on model_select) to avoid
-			// jitter while cycling models. Cleared on no match or invalid settings.
+			// Reminder, updated per prompt (not on model_select) to avoid jitter
+			// while cycling models. Cleared on no match or invalid settings.
+			// A widget, because footer statuses cannot be right-aligned.
 			if (ctx.hasUI) {
-				ctx.ui.setStatus(
-					STATUS_KEY,
+				const label = `prompt append (${matched.size})`;
+				ctx.ui.setWidget(
+					WIDGET_KEY,
 					matched.size > 0
-						? ctx.ui.theme.fg("warning", `⚠ prompt append (${matched.size})`)
+						? (_tui, theme) => ({
+								render: (width: number) => [
+									" ".repeat(Math.max(0, width - label.length)) +
+										theme.fg("dim", label.slice(0, width)),
+								],
+								invalidate() {},
+							})
 						: undefined,
+					{ placement: "belowEditor" },
 				);
 			}
 		}
