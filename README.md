@@ -16,13 +16,13 @@ matches a rule.
 - Global settings, with an optional override for trusted projects.
 - Only adds guidelines and never replaces existing ones, so it works alongside other
   extensions that add their own.
-- Does nothing until configured. Invalid settings are reported, not silently ignored.
+- Does nothing until configured. Invalid rules are reported, not silently ignored.
 - Footer reminder (`prompt append (N)`, last on the status line) while the current
   model gets extra guidelines, so a changed system prompt is not forgotten.
 
 ## Installation
 
-Requires **Pi 0.87.1+** and **Node.js 24+**.
+Requires **Pi 1.0.0+** (developed against 1.10.0) and **Node.js 24+**.
 
 ```sh
 pi install git:github.com/shardrunner/pi-model-prompt-append
@@ -42,7 +42,8 @@ model gets the configured guidelines in its system prompt.
 
 Add rules to the global `~/.pi/agent/settings.json`. A trusted project's
 `.pi/settings.json` can override them: a project `rules` array replaces the global one,
-and `[]` turns them off.
+and `[]` turns them off. The extension reads Pi's effective settings
+(`pi.getSettings()`), so run `/reload` after editing them in an open session.
 
 ```json
 {
@@ -74,8 +75,9 @@ and `[]` turns them off.
 - The footer reminder updates when you send a prompt, not when you switch models, so
   cycling models does not make the footer flicker. Right after a switch it still shows
   the state of the previous prompt.
-- Without settings, the extension does nothing. With invalid settings, it reports an
-  extension error and adds no guidelines.
+- Without settings, the extension does nothing. With invalid rules, it reports an
+  extension error and adds no guidelines. A settings file that is not valid JSON is
+  reported and ignored by Pi itself, so its rules do not apply.
 
 ## Development
 
@@ -85,8 +87,9 @@ npm run check
 npm pack --dry-run
 ```
 
-Requires Node.js 24+. The offline test suite runs the extension with mocked Pi and
-settings APIs and makes no provider calls. Only the entry point, README and license are
+Requires Node.js 24+. The offline test suite runs the extension with a mocked Pi
+API, checks the settings merge against Pi's real `SettingsManager`, and makes no
+provider calls. Only the entry point, README and license are
 published.
 
 ## License

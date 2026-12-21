@@ -3,8 +3,9 @@
  *
  * Append custom system-prompt guidelines for specific models.
  *
- * Settings (global `~/.pi/agent/settings.json`, optional project `.pi/settings.json`
- * override when the project is trusted — same pattern as privacy-guard.ts):
+ * Settings come from `pi.getSettings()`: global `~/.pi/agent/settings.json` merged with
+ * a trusted project's `.pi/settings.json`. Pi replaces arrays when merging, so a project
+ * `rules` array replaces the global one. Pi loads settings at startup and on `/reload`.
  *
  * ```json
  * {
@@ -34,15 +35,12 @@
  * not on model switch, to avoid footer jitter.
  *
  * No settings -> no rules -> extension is inert (defaults empty).
- * Invalid settings report an extension error; no guidelines are applied.
+ * Invalid rules report an extension error; no guidelines are applied. Pi itself
+ * reports unparsable settings files and ignores them.
  * These are advisory instructions, not tool enforcement.
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { CONFIG_DIR_NAME } from "@earendil-works/pi-coding-agent";
-import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
 
 interface AppendRule {
 	models: string[];
@@ -57,39 +55,25 @@ function isStringArray(value: unknown): value is string[] {
 	return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
-function readRules(path: string): AppendRule[] | undefined {
-	try {
-		const settings: unknown = JSON.parse(readFileSync(path, "utf8"));
-		if (!isObject(settings)) throw new Error("settings must be an object");
-		const config = settings.modelPromptAppend;
-		if (config === undefined) return undefined;
-		if (!isObject(config)) throw new Error("modelPromptAppend must be an object");
-		if (config.rules === undefined) return undefined;
-		if (!Array.isArray(config.rules)) throw new Error("modelPromptAppend.rules must be an array");
-		return config.rules.map((rule: unknown, index) => {
-			if (
-				!isObject(rule) ||
-				!isStringArray(rule.models) ||
-				!(typeof rule.append === "string" || isStringArray(rule.append))
-			) {
-				throw new Error(
-					`modelPromptAppend.rules[${index}] requires models: string[] and append: string | string[]`,
-				);
-			}
-			return { models: rule.models, append: rule.append };
-		});
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-		throw new Error(`${path}: ${(error as Error).message}`, { cause: error });
-	}
-}
-
-function loadRules(cwd: string, trusted: boolean): AppendRule[] {
-	const dir = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
-	const global = readRules(join(dir, "settings.json"));
-	const project = trusted ? readRules(join(cwd, CONFIG_DIR_NAME, "settings.json")) : undefined;
-	// An explicit project rules array replaces global rules; [] disables them.
-	return project ?? global ?? [];
+/** Validate `modelPromptAppend` from Pi's effective (merged, trust-aware) settings. */
+function parseRules(settings: unknown): AppendRule[] {
+	const config = isObject(settings) ? settings.modelPromptAppend : undefined;
+	if (config === undefined) return [];
+	if (!isObject(config)) throw new Error("settings: modelPromptAppend must be an object");
+	if (config.rules === undefined) return [];
+	if (!Array.isArray(config.rules)) throw new Error("settings: modelPromptAppend.rules must be an array");
+	return config.rules.map((rule: unknown, index) => {
+		if (
+			!isObject(rule) ||
+			!isStringArray(rule.models) ||
+			!(typeof rule.append === "string" || isStringArray(rule.append))
+		) {
+			throw new Error(
+				`settings: modelPromptAppend.rules[${index}] requires models: string[] and append: string | string[]`,
+			);
+		}
+		return { models: rule.models, append: rule.append };
+	});
 }
 
 function globToRegExp(pattern: string): RegExp {
@@ -129,7 +113,7 @@ export default function (pi: ExtensionAPI) {
 	pi.on("before_agent_start", async (event, ctx) => {
 		const matched = new Set<string>();
 		try {
-			const rules = loadRules(ctx.cwd, ctx.isProjectTrusted());
+			const rules = parseRules(pi.getSettings());
 			for (const rule of rules) {
 				if (!rule.models.some((m) => matchesModel(ctx, m))) continue;
 				for (const line of appendsOf(rule)) matched.add(line);

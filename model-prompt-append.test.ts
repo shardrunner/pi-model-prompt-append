@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
-import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import vm from "node:vm";
+import { SettingsManager } from "@earendil-works/pi-coding-agent";
 
 // Exercise the single-file extension without loading Pi or calling a provider.
 const source = stripTypeScriptTypes(
@@ -13,44 +15,34 @@ const source = stripTypeScriptTypes(
 	.replace(/export default function\s*\(pi\s*\)/, "function register(pi)");
 
 const rule = (models: unknown = ["*"], append: unknown = "Guideline") => ({ models, append });
-const config = (rules: unknown) => JSON.stringify({ modelPromptAppend: { rules } });
+const config = (rules: unknown) => ({ modelPromptAppend: { rules } });
 
-function harness(global: unknown, project?: unknown) {
+/** `settings` stands in for Pi's effective settings; reassign `run.settings` to simulate `/reload`. */
+function harness(settings: unknown) {
 	let handler: (event: unknown, ctx: unknown) => Promise<void>;
-	const files = new Map<string, string | Error>([
-		["/agent/settings.json", global as string],
-		["/project/.pi/settings.json", project as string],
-	]);
-	if (global === undefined) files.delete("/agent/settings.json");
-	if (project === undefined) files.delete("/project/.pi/settings.json");
-	const sandbox: Record<string, any> = {
-		process: { env: { PI_CODING_AGENT_DIR: "/agent" } },
-		homedir: () => "/home/test",
-		join,
-		CONFIG_DIR_NAME: ".pi",
-		readFileSync(path: string) {
-			const value = files.get(path);
-			if (value instanceof Error) throw value;
-			if (value === undefined) throw Object.assign(new Error("Missing"), { code: "ENOENT" });
-			return value;
-		},
-	};
+	const sandbox: Record<string, any> = {};
 	vm.createContext(sandbox);
 	vm.runInContext(source, sandbox);
-	(sandbox.register as (pi: unknown) => void)({ on: (_: string, fn: typeof handler) => { handler = fn; } });
 	const statuses = new Map<string, string | undefined>();
 	const ui = {
 		setStatus: (key: string, text: string | undefined) => statuses.set(key, text),
 	};
-	const run = async ({ trusted = false, provider = "openai-codex", id = "gpt-6-astra", guidelines = [] }: { trusted?: boolean; provider?: string; id?: string; guidelines?: string[] } = {}) => {
-		await handler!(
-			{ systemPromptOptions: { promptGuidelines: guidelines } },
-			{ cwd: "/project", isProjectTrusted: () => trusted, model: { provider, id }, hasUI: true, ui },
-		);
-		return guidelines;
-	};
-	// The "zz-" key sorts last, so the footer renders this status rightmost.
-	return Object.assign(run, { files, status: () => statuses.get("zz-model-prompt-append") });
+	const run = Object.assign(
+		async ({ provider = "openai-codex", id = "gpt-6-astra", guidelines = [] }: { provider?: string; id?: string; guidelines?: string[] } = {}) => {
+			await handler!(
+				{ systemPromptOptions: { promptGuidelines: guidelines } },
+				{ cwd: "/project", model: { provider, id }, hasUI: true, ui },
+			);
+			return guidelines;
+		},
+		// The "zz-" key sorts last, so the footer renders this status rightmost.
+		{ settings, status: () => statuses.get("zz-model-prompt-append") },
+	);
+	(sandbox.register as (pi: unknown) => void)({
+		on: (_: string, fn: typeof handler) => { handler = fn; },
+		getSettings: () => structuredClone(run.settings),
+	});
+	return run;
 }
 
 test("literal and wildcard matching are case insensitive", async () => {
@@ -71,12 +63,34 @@ test("virtual selection matches its ID, provider and wildcard rules, not physica
 	]);
 });
 
-test("missing settings are inert; project rules require trust and replace global rules", async () => {
-	assert.deepEqual(await harness(undefined)(), []);
-	const run = harness(config([rule()]), config([]));
-	assert.deepEqual(await run(), ["Guideline"]);
-	assert.deepEqual(await run({ trusted: true }), []);
-	assert.deepEqual(await harness(config([rule()]), "{broken")(), ["Guideline"]);
+test("missing settings are inert", async () => {
+	for (const settings of [{}, { modelPromptAppend: {} }, config([])]) {
+		assert.deepEqual(await harness(settings)(), []);
+	}
+});
+
+// The extension relies on Pi for merging and trust, so pin that contract against the real SettingsManager.
+test("Pi's effective settings keep the custom key; trusted project rules replace global rules", (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "model-prompt-append-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const write = (path: string, value: unknown) => {
+		mkdirSync(dirname(path), { recursive: true });
+		writeFileSync(path, JSON.stringify(value));
+	};
+	const rules = (cwd: string, trusted: boolean) => {
+		const manager = SettingsManager.create(join(dir, cwd), join(dir, "agent"));
+		manager.setProjectTrusted(trusted);
+		return (manager.getSettings() as { modelPromptAppend?: unknown }).modelPromptAppend;
+	};
+	write(join(dir, "agent", "settings.json"), config([rule()]));
+	write(join(dir, "replaces", ".pi", "settings.json"), config([rule(["x"], "Project")]));
+	write(join(dir, "disables", ".pi", "settings.json"), config([]));
+	write(join(dir, "inherits", ".pi", "settings.json"), { modelPromptAppend: {} });
+
+	assert.deepEqual(rules("replaces", false), config([rule()]).modelPromptAppend);
+	assert.deepEqual(rules("replaces", true), config([rule(["x"], "Project")]).modelPromptAppend);
+	assert.deepEqual(rules("disables", true), config([]).modelPromptAppend);
+	assert.deepEqual(rules("inherits", true), config([rule()]).modelPromptAppend);
 });
 
 test("preserves other guidelines, deduplicates, and reevaluates the model", async () => {
@@ -98,7 +112,7 @@ test("footer status clears when settings become invalid", async () => {
 	const run = harness(config([rule()]));
 	await run();
 	assert.equal(run.status(), "prompt append (1)");
-	run.files.set("/agent/settings.json", "{broken");
+	run.settings = config("typo");
 	await assert.rejects(run());
 	assert.equal(run.status(), undefined);
 });
@@ -106,15 +120,12 @@ test("footer status clears when settings become invalid", async () => {
 test("malformed rules report their location before any prompt mutation", async () => {
 	for (const invalid of [rule("*"), rule([42]), null, rule(["*"], [42])]) {
 		const guidelines = ["Existing"];
-		await assert.rejects(harness(config([rule(), invalid]))({ guidelines }), /\/agent\/settings.json.*rules\[1\]/);
+		await assert.rejects(harness(config([rule(), invalid]))({ guidelines }), /modelPromptAppend\.rules\[1\]/);
 		assert.deepEqual(guidelines, ["Existing"]);
 	}
 });
 
 test("invalid configuration is not treated as missing", async () => {
-	for (const invalid of ["{broken", config("typo"), '{"modelPromptAppend":42}']) {
-		await assert.rejects(harness(invalid)(), /\/agent\/settings.json/);
-	}
-	await assert.rejects(harness(Object.assign(new Error("Denied"), { code: "EACCES" }))(), /\/agent\/settings.json.*Denied/);
-	await assert.rejects(harness(config([rule()]), config("typo"))({ trusted: true }), /\/project\/\.pi\/settings.json/);
+	await assert.rejects(harness(config("typo"))(), /modelPromptAppend\.rules must be an array/);
+	await assert.rejects(harness({ modelPromptAppend: 42 })(), /modelPromptAppend must be an object/);
 });
