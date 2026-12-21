@@ -40,7 +40,6 @@ function harness(global: unknown, project?: unknown) {
 	(sandbox.register as (pi: unknown) => void)({ on: (_: string, fn: typeof handler) => { handler = fn; } });
 	const statuses = new Map<string, string | undefined>();
 	const ui = {
-		theme: { fg: (color: string, text: string) => `<${color}>${text}` },
 		setStatus: (key: string, text: string | undefined) => statuses.set(key, text),
 	};
 	const run = async ({ trusted = false, provider = "openai-codex", id = "gpt-6-astra", guidelines = [] }: { trusted?: boolean; provider?: string; id?: string; guidelines?: string[] } = {}) => {
@@ -86,11 +85,11 @@ test("preserves other guidelines, deduplicates, and reevaluates the model", asyn
 	assert.deepEqual(await run({ id: "other" }), []);
 });
 
-test("dim footer status while the selected model has appended guidelines", async () => {
+test("footer status shows while the selected model has appended guidelines", async () => {
 	const run = harness(config([rule(["*gpt-6*"], ["A", "B"])]));
 	assert.equal(run.status(), undefined);
 	await run();
-	assert.equal(run.status(), "<dim>prompt append (2)");
+	assert.equal(run.status(), "prompt append (2)");
 	await run({ id: "other" });
 	assert.equal(run.status(), undefined);
 });
@@ -98,7 +97,7 @@ test("dim footer status while the selected model has appended guidelines", async
 test("footer status clears when settings become invalid", async () => {
 	const run = harness(config([rule()]));
 	await run();
-	assert.equal(run.status(), "<dim>prompt append (1)");
+	assert.equal(run.status(), "prompt append (1)");
 	run.files.set("/agent/settings.json", "{broken");
 	await assert.rejects(run());
 	assert.equal(run.status(), undefined);

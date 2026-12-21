@@ -29,7 +29,7 @@
  *   onto `systemPromptOptions.promptGuidelines`, so it composes with other
  *   extensions (e.g. privacy-guard.ts) that push their own guidelines.
  *
- * While guidelines are appended, a dim footer status `prompt append (N)` reminds the
+ * While guidelines are appended, a plain footer status `prompt append (N)` reminds the
  * user, placed last (rightmost) on the extension status line. It updates per prompt,
  * not on model switch, to avoid footer jitter.
  *
@@ -141,7 +141,7 @@ export default function (pi: ExtensionAPI) {
 				ctx.ui.setStatus(
 					STATUS_KEY,
 					matched.size > 0
-						? ctx.ui.theme.fg("dim", `prompt append (${matched.size})`)
+						? `prompt append (${matched.size})`
 						: undefined,
 				);
 			}
